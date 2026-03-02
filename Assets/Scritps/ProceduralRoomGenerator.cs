@@ -21,14 +21,14 @@ public class ProceduralRoomGenerator : MonoBehaviour
     public Material roomMaterial;
     [Tooltip("The thickness of the walls, floor, and ceiling.")]
     public float structureThickness = 0.1f;
-    
+
     // --- Private ---
     // We will now manage all geometry in this container
     private Transform geometryContainer;
-    
+
     // Use a "dirty" flag to safely update
     [HideInInspector]
-    private bool isDirty = true; 
+    private bool isDirty = true;
 
     private void OnValidate()
     {
@@ -37,7 +37,7 @@ public class ProceduralRoomGenerator : MonoBehaviour
         roomHeight = Mathf.Max(0.1f, roomHeight);
         roomDepth = Mathf.Max(0.1f, roomDepth);
         structureThickness = Mathf.Max(0.01f, structureThickness);
-        
+
         // Flag that we need to regenerate
         isDirty = true;
     }
@@ -131,7 +131,7 @@ public class ProceduralRoomGenerator : MonoBehaviour
     {
         GameObject part = GameObject.CreatePrimitive(PrimitiveType.Cube);
         part.name = name;
-        
+
         // --- MODIFIED: Parent to the container ---
         part.transform.SetParent(geometryContainer);
 
@@ -153,7 +153,8 @@ public class ProceduralRoomGenerator : MonoBehaviour
         Renderer rend = part.GetComponent<Renderer>();
         if (rend != null && roomMaterial != null)
         {
-            rend.material = roomMaterial;
+            // Avoid per-instance material clones
+            rend.sharedMaterial = roomMaterial;
         }
     }
 }

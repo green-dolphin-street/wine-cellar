@@ -14,7 +14,7 @@ GameObject:
   - component: {fileID: 6709788716026257907}
   - component: {fileID: 1475063459758368269}
   - component: {fileID: -8554344054334363117}
-  m_Layer: 0
+  m_Layer: 9
   m_Name: FSO_Beam_Prefab
   m_TagString: Untagged
   m_Icon: {fileID: 0}
@@ -201,6 +201,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::GaussianBeam
   isBlocked: 0
   blockingObject: {fileID: 0}
+  lensMask:
+    serializedVersion: 2
+    m_Bits: 256
 --- !u!54 &-8554344054334363117
 Rigidbody:
   m_ObjectHideFlags: 0

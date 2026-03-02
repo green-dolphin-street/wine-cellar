@@ -23,14 +23,29 @@ public class GaussianBeamCollider : MonoBehaviour
     private Mesh colliderMesh;
     private float rayleighRange;
 
+    // Buffers (avoid per-update allocations)
+    private Vector3[] _vertices;
+    private int[] _triangles;
+    private int _cachedAxialSegments = -1;
+    private int _cachedRadialSegments = -1;
+
     void Awake()
     {
         meshCollider = GetComponent<MeshCollider>();
         if (meshCollider == null)
             meshCollider = gameObject.AddComponent<MeshCollider>();
-        
-        // Wait until the beam is generated before creating the collider.
-        // UpdateBeamParameters will handle the collider creation.
+
+        // Prepare a reusable mesh container (do NOT create/destroy meshes every update)
+        if (colliderMesh == null)
+        {
+            colliderMesh = new Mesh();
+            colliderMesh.name = "GaussianBeamCollider";
+            colliderMesh.MarkDynamic();
+        }
+
+        // Configure once
+        meshCollider.convex = true;
+        meshCollider.isTrigger = true;
     }
 
     /// <summary>
@@ -51,30 +66,23 @@ public class GaussianBeamCollider : MonoBehaviour
             Debug.Log($"Beam Length: {beamLength:F2} m");
         }
 
-        if (colliderMesh != null)
-        {
-            Destroy(colliderMesh);
-        }
-        
-        colliderMesh = new Mesh();
-        colliderMesh.name = "GaussianBeamCollider";
+        EnsureMeshBuffers();
 
-        // Generate vertices (conical shape)
-        Vector3[] vertices = GenerateVertices();
-        int[] triangles = GenerateTriangles();
+        // Update vertices in-place (triangles are topology-only)
+        GenerateVerticesNonAlloc(_vertices);
 
-        colliderMesh.vertices = vertices;
-        colliderMesh.triangles = triangles;
+        colliderMesh.Clear();
+        colliderMesh.vertices = _vertices;
+        colliderMesh.triangles = _triangles;
         colliderMesh.RecalculateNormals();
         colliderMesh.RecalculateBounds();
 
-        // Apply the mesh to the MeshCollider
+        // Apply the mesh to the MeshCollider.
+        // Re-assign sharedMesh to force collider re-cook on some Unity versions.
         if (meshCollider == null)
             meshCollider = GetComponent<MeshCollider>();
-
+        meshCollider.sharedMesh = null;
         meshCollider.sharedMesh = colliderMesh;
-        meshCollider.convex = true;
-        meshCollider.isTrigger = true;
 
         if (showDebugInfo)
         {
@@ -82,6 +90,9 @@ public class GaussianBeamCollider : MonoBehaviour
             Debug.Log($"Start Radius: {beamWaist * 1000f:F3} mm");
             Debug.Log($"End Radius (at {beamLength}m): {endRadius * 1000f:F3} mm");
             Debug.Log($"Expansion Factor: {endRadius / beamWaist:F2}x");
+
+            float fullAngleDeg = 2f * Mathf.Atan(endRadius / beamLength) * Mathf.Rad2Deg;
+            Debug.Log($"Full-angle (2*atan(w(L)/L)) = {fullAngleDeg:F3} deg");
         }
     }
 
@@ -89,11 +100,27 @@ public class GaussianBeamCollider : MonoBehaviour
     /// Generate vertices based on PDF Equation 6: w(z) = w₀ * √(1 + (z/z_R)²)
     /// w(z) = w₀ * √(1 + (z/z_R)²)
     /// </summary>
-    private Vector3[] GenerateVertices()
+    private void EnsureMeshBuffers()
     {
-        int totalVertices = (axialSegments + 1) * radialSegments + 2;
-        Vector3[] vertices = new Vector3[totalVertices];
+        // Rebuild topology buffers if segment counts change
+        if (_vertices == null || _cachedAxialSegments != axialSegments || _cachedRadialSegments != radialSegments)
+        {
+            _cachedAxialSegments = axialSegments;
+            _cachedRadialSegments = radialSegments;
 
+            int totalVertices = (axialSegments + 1) * radialSegments + 2;
+            _vertices = new Vector3[totalVertices];
+
+            _triangles = GenerateTriangles();
+        }
+    }
+
+    /// <summary>
+    /// Fills the provided vertex buffer.
+    /// Layout matches the original GenerateVertices() ordering.
+    /// </summary>
+    private void GenerateVerticesNonAlloc(Vector3[] vertices)
+    {
         int vertexIndex = 0;
         vertices[vertexIndex++] = Vector3.zero;
 
@@ -113,7 +140,7 @@ public class GaussianBeamCollider : MonoBehaviour
                 float y = w_z * Mathf.Sin(angle);
                 // Unity's Cylinder is Y-axis is the length direction, but
                 // we use GameObject's Z-axis(forward) as the length.
-                float z_pos = axialDistance; 
+                float z_pos = axialDistance;
 
                 vertices[vertexIndex++] = new Vector3(x, y, z_pos);
             }
@@ -121,12 +148,7 @@ public class GaussianBeamCollider : MonoBehaviour
 
         vertices[vertexIndex++] = new Vector3(0, 0, beamLength);
 
-        if (vertexIndex != totalVertices)
-        {
-            Debug.LogWarning($"Vertex mismatch. Expected {totalVertices}, got {vertexIndex}");
-        }
-
-        return vertices;
+        // vertexIndex check intentionally omitted (hot path)
     }
 
     /// <summary>
@@ -163,7 +185,7 @@ public class GaussianBeamCollider : MonoBehaviour
                 int v2 = baseVertex + (r + 1) % radialSegments;
                 int v3 = baseVertex + radialSegments + r;
                 int v4 = baseVertex + radialSegments + (r + 1) % radialSegments;
-                
+
                 // Triangle 1
                 triangles[triIndex++] = v1;
                 triangles[triIndex++] = v3;
@@ -187,7 +209,7 @@ public class GaussianBeamCollider : MonoBehaviour
             triangles[triIndex++] = v1;
             triangles[triIndex++] = v2;
         }
-        
+
         return triangles;
     }
 

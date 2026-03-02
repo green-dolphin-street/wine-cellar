@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 /// <summary>
 /// This script procedurally places racks within a room in a
@@ -47,6 +47,11 @@ public class ProceduralRackPlacer : MonoBehaviour
     [Tooltip("(Optional) The transceiver placer script to trigger after racks are built.")]
     public ProceduralTransceiverPlacer proceduralTransceiverPlacer;
 
+    [Header("Inter-Rack Spacing (X direction)")]
+    [Tooltip("Extra gap between adjacent racks in the same row, proportional to aisle width. 0 = no extra gap.")]
+    public float interRackGapPerAisle = 1.0f; // gap = interRackGapPerAisle * avgAisleWidth
+
+
     // --- Public container for other scripts to find ---
     [HideInInspector]
     public Transform rackContainer;
@@ -67,6 +72,8 @@ public class ProceduralRackPlacer : MonoBehaviour
         coldAisleWidth = Mathf.Max(0.1f, coldAisleWidth);
         hotAisleWidth = Mathf.Max(0.1f, hotAisleWidth);
         layoutStartOffset.y = Mathf.Max(0, layoutStartOffset.y);
+        interRackGapPerAisle = Mathf.Max(0f, interRackGapPerAisle);
+
 
         // Flag that we need to regenerate
         isDirty = true;
@@ -117,6 +124,7 @@ public class ProceduralRackPlacer : MonoBehaviour
         }
     }
 
+
     /// <summary>
     /// Generates and places all racks based on the layout parameters.
     /// </summary>
@@ -124,6 +132,7 @@ public class ProceduralRackPlacer : MonoBehaviour
     public void GenerateRacks()
     {
         ClearRacks(); // This also finds/creates the container
+
 
         if (rackPrefab == null)
         {
@@ -134,15 +143,32 @@ public class ProceduralRackPlacer : MonoBehaviour
         float currentX = 0;
         float currentZ = 0;
         int rowCount = 0;
-        
+
         // This places the racks *on top* of the floor (Y=0)
         float yPos = (rackHeight / 2.0f) + layoutStartOffset.y;
+
+        float avgAisle = 0.5f * (coldAisleWidth + hotAisleWidth);
+        float extraGapX = interRackGapPerAisle * avgAisle;
+        float rackPitchX = rackWidth + extraGapX;
+
+        //Debug.Log(
+        //    $"[RackPlacer] cold={coldAisleWidth:F2}, hot={hotAisleWidth:F2}, avg={avgAisle:F2}, " +
+        //    $"k={interRackGapPerAisle:F3}, extraGapX={extraGapX:F3}, pitchX={rackPitchX:F3}, rackW={rackWidth:F3}",
+        //    this
+        //);
 
         for (int i = 0; i < totalRacks; i++)
         {
             // --- Position Calculation ---
             int col = i % racksPerRow;
-            currentX = layoutStartOffset.x + (col * rackWidth);
+            // currentX = layoutStartOffset.x + (col * rackWidth);
+
+            //float avgAisle = 0.5f * (coldAisleWidth + hotAisleWidth);
+            //float extraGapX = interRackGapPerAisle * avgAisle;   // aisle¿¡ ºñ·ÊÇØ ¿· °£°Ý Áõ°¡
+            //float rackPitchX = rackWidth + extraGapX;
+
+            currentX = layoutStartOffset.x + (col * rackPitchX);
+
 
             // --- Instantiate & Configure Rack ---
             // We offset Z by half the depth so the "center" of the rack is on the line
@@ -160,8 +186,8 @@ public class ProceduralRackPlacer : MonoBehaviour
             newRack.name = $"Rack_{i:D3}"; // e.g., Rack_001
             newRack.transform.localPosition = position;
             newRack.transform.localRotation = rotation;
-            
-            newRack.transform.localScale = new Vector3(rackWidth*0.94f, rackHeight, rackDepth); // Slightly narrower widths to distinguish each rack
+
+            newRack.transform.localScale = new Vector3(rackWidth * 0.94f, rackHeight, rackDepth); // Slightly narrower widths to distinguish each rack
 
             newRack.tag = "Obstacle";
 
@@ -169,7 +195,8 @@ public class ProceduralRackPlacer : MonoBehaviour
             Renderer rend = newRack.GetComponent<Renderer>();
             if (rend != null && rackMaterial != null)
             {
-                rend.material = rackMaterial;
+                // Avoid per-instance material clones (renderer.material creates a new Material)
+                rend.sharedMaterial = rackMaterial;
             }
 
             // --- Advance to next position ---
@@ -196,7 +223,7 @@ public class ProceduralRackPlacer : MonoBehaviour
                 }
             }
         }
-        
+
         // --- NEW LINE ---
         // After we are all done, tell the transceiver placer to update
         if (proceduralTransceiverPlacer != null)

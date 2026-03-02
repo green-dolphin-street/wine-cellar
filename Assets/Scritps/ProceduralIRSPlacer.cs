@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using System.Collections.Generic;
 
 /// <summary>
@@ -41,13 +41,24 @@ public class ProceduralIRSPlacer : MonoBehaviour
     public Material backplaneMaterial;
     public Material elementMaterial;
 
+    [Header("Optional Alignment")]
+    [Tooltip("If assigned, IRS will be centered above the racks' bounds instead of room center.")]
+    public ProceduralRackPlacer rackPlacer;
+
+    [Tooltip("Center the IRS above rack bounds (recommended when rack layout shifts).")]
+    public bool centerOnRackBounds = true;
+
+
     // --- Private ---
     private Transform geometryContainer;
-    
+
+    // Cache IRS elements in row-major order to avoid allocations in GetIRSElement().
+    private readonly List<Transform> _cachedElements = new List<Transform>(256);
+
     // Flag to trigger regeneration
     // Made public to be triggered by other scripts
     [HideInInspector]
-    public bool isDirty = true; 
+    public bool isDirty = true;
 
 #if UNITY_EDITOR
     // Called when a value is changed in the Inspector
@@ -68,6 +79,51 @@ public class ProceduralIRSPlacer : MonoBehaviour
         }
     }
 #endif
+    private bool TryGetRackBounds(out Bounds bounds)
+    {
+        bounds = default;
+
+        // Auto lookup (only once). FindFirstObjectByType() sorts results and can be slower;
+        // FindAnyObjectByType() is faster when any instance is acceptable.
+        if (rackPlacer == null)
+#if UNITY_2023_1_OR_NEWER
+            rackPlacer = Object.FindAnyObjectByType<ProceduralRackPlacer>();
+#else
+            rackPlacer = FindObjectOfType<ProceduralRackPlacer>();
+#endif
+
+        if (rackPlacer == null)
+            return false;
+
+        // rackContainer°¡ HideInInspector¶ó nullÀÏ ¼ö ÀÖÀ¸´Ï ÀÌ¸§À¸·Îµµ Ã£±â
+        Transform container = rackPlacer.rackContainer;
+        if (container == null)
+            container = rackPlacer.transform.Find("RackGeometry");
+
+        if (container == null || container.childCount == 0)
+            return false;
+
+        bool hasAny = false;
+
+        for (int i = 0; i < container.childCount; i++)
+        {
+            var t = container.GetChild(i);
+            var rend = t.GetComponent<Renderer>();
+            if (rend == null) continue;
+
+            if (!hasAny)
+            {
+                bounds = rend.bounds;
+                hasAny = true;
+            }
+            else
+            {
+                bounds.Encapsulate(rend.bounds);
+            }
+        }
+
+        return hasAny;
+    }
 
     /// <summary>
     /// Clears all previously generated IRS geometry.
@@ -107,12 +163,25 @@ public class ProceduralIRSPlacer : MonoBehaviour
             return;
         }
 
-        // --- NEW: Calculate Center Position from Room ---
-        Vector3 arrayCenterPosition = new Vector3(
+        // --- Center position in WORLD coordinates ---
+        Vector3 roomCenterLocal = new Vector3(
             roomGenerator.roomWidth / 2.0f,
             roomGenerator.roomHeight + ceilingOffset,
             roomGenerator.roomDepth / 2.0f
         );
+
+        Vector3 arrayCenterPosition = roomGenerator.transform.TransformPoint(roomCenterLocal);
+
+        // --- If rack bounds exist, center above racks instead ---
+        if (centerOnRackBounds && TryGetRackBounds(out var rackBounds))
+        {
+            // rackBounds.center is WORLD -> convert to ROOM local, then force Y to ceiling
+            Vector3 rackCenterLocal = roomGenerator.transform.InverseTransformPoint(rackBounds.center);
+            rackCenterLocal.y = roomGenerator.roomHeight + ceilingOffset;
+
+            arrayCenterPosition = roomGenerator.transform.TransformPoint(rackCenterLocal);
+        }
+
 
         // Find or create the container for our geometry
         geometryContainer = transform.Find("IRS_Array_Geometry");
@@ -126,6 +195,9 @@ public class ProceduralIRSPlacer : MonoBehaviour
 
         // Clear any old geometry first
         ClearIRS();
+
+        // Reset element cache (row-major order)
+        _cachedElements.Clear();
 
         // --- 1. Calculate Total Dimensions ---
         // First, calculate the size of the *element grid*
@@ -142,7 +214,7 @@ public class ProceduralIRSPlacer : MonoBehaviour
         backplane.transform.SetParent(geometryContainer);
         // Use the new backplane dimensions
         backplane.transform.localScale = new Vector3(totalBackplaneWidth, backplaneThickness, totalBackplaneDepth);
-        
+
         // Position the backplane at the center, with its top surface at the center's Y
         backplane.transform.position = arrayCenterPosition - new Vector3(0, backplaneThickness / 2.0f, 0);
 
@@ -150,11 +222,12 @@ public class ProceduralIRSPlacer : MonoBehaviour
 
         if (backplaneMaterial != null)
         {
-            backplane.GetComponent<Renderer>().material = backplaneMaterial;
+            // Avoid per-instance material clones
+            backplane.GetComponent<Renderer>().sharedMaterial = backplaneMaterial;
         }
 
         // --- 3. Create the Elements ---
-        
+
         // Find the starting corner to begin placing elements
         // This is based on the *grid* size, not the backplane size, to keep it centered.
         Vector3 startOffset = new Vector3(-totalGridWidth / 2.0f, 0, -totalGridDepth / 2.0f);
@@ -188,8 +261,12 @@ public class ProceduralIRSPlacer : MonoBehaviour
                 // Apply material
                 if (elementMaterial != null)
                 {
-                    element.GetComponent<Renderer>().material = elementMaterial;
+                    // Avoid per-instance material clones
+                    element.GetComponent<Renderer>().sharedMaterial = elementMaterial;
                 }
+
+                // Cache for O(1) access
+                _cachedElements.Add(element.transform);
             }
         }
     }
@@ -201,25 +278,26 @@ public class ProceduralIRSPlacer : MonoBehaviour
     public Transform GetIRSElement(int index)
     {
         if (geometryContainer == null)
-        {
             geometryContainer = transform.Find("IRS_Array_Geometry");
-        }
-        
-        // Filter for just the elements, as the backplane is also a child
-        List<Transform> elements = new List<Transform>();
-        foreach(Transform child in geometryContainer)
+
+        if (geometryContainer == null)
+            return null;
+
+        // Lazily rebuild cache if missing or out-of-sync
+        int expectedCount = Mathf.Max(0, elementCountX) * Mathf.Max(0, elementCountZ);
+        if (_cachedElements.Count != expectedCount)
         {
-            if (child.tag == "IRS_Element")
+            _cachedElements.Clear();
+            foreach (Transform child in geometryContainer)
             {
-                elements.Add(child);
+                if (child != null && child.CompareTag("IRS_Element"))
+                    _cachedElements.Add(child);
             }
         }
 
-        if (index >= 0 && index < elements.Count)
-        {
-            return elements[index];
-        }
-        
-        return null;
+        if (index < 0 || index >= _cachedElements.Count)
+            return null;
+
+        return _cachedElements[index];
     }
 }

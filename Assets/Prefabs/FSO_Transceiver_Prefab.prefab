@@ -269,7 +269,7 @@ GameObject:
   - component: {fileID: 2101761730925947733}
   - component: {fileID: 9174955389516106195}
   - component: {fileID: 2080915416459425281}
-  m_Layer: 0
+  m_Layer: 8
   m_Name: Lens_Aperture_Mesh
   m_TagString: FS_Receiver
   m_Icon: {fileID: 0}
